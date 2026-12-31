@@ -85,10 +85,8 @@ os.environ['CUDA_VISIBLE_DEVICES'] = '0'
 if __name__ == '__main__':
 
 
-    log_columns = ['epoch', 'train_loss', 'train_acc', 'test_loss', 'test_acc', 'val_loss', 'val_acc']
     input_dir = args.input_dir
     val_dir = args.val_dir
-    test_dir = args.test_dir
     batch_size = args.batch_size
     num_workers = args.num_workers
     in_features = args.in_features
@@ -127,7 +125,7 @@ if __name__ == '__main__':
     #-------------------------------------------------------------------------------
     train_dataset = My_dHCP_Data(input_dir)
     val_dataset = My_dHCP_Data(val_dir)
-    test_dataset = My_dHCP_Data(test_dir)
+
     if use_DDP:
         train_sampler = torch.utils.data.distributed.DistributedSampler(train_dataset)
         train_loader = torch.utils.data.DataLoader(train_dataset, batch_size=batch_size, num_workers=num_workers,
@@ -135,14 +133,11 @@ if __name__ == '__main__':
         val_sampler = torch.utils.data.distributed.DistributedSampler(val_dataset)
         val_loader = torch.utils.data.DataLoader(val_dataset, batch_size=batch_size, num_workers=num_workers,
                                                  sampler=val_sampler)
-        test_sampler = torch.utils.data.distributed.DistributedSampler(test_dataset)
-        test_loader = torch.utils.data.DataLoader(test_dataset, batch_size=batch_size, num_workers=num_workers,
-                                                  sampler=test_sampler)
 
     else:
         train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers)
         val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers)
-        test_loader = DataLoader(test_dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers)
+
     # -------------------------------------------------------------------------------
     model_G_params = args.model_G_params
     model_module_G = importlib.import_module(f'models.{config["model_G_dir"]}')
@@ -186,11 +181,11 @@ if __name__ == '__main__':
     if resume != "None":
         print('resume: ' + resume)
         checkpoint = torch.load(resume)
-        start_epoch = checkpoint['epoch']
-        optimizer_G.load_state_dict(checkpoint['opt'])
-        optimizer_D.load_state_dict(checkpoint['opt'])
-        optimizer_PE.load_state_dict(checkpoint['opt'])
-        optimizer_PROPCESS.load_state_dict(checkpoint['opt'])
+        start_epoch = checkpoint['epoch'] + 1
+        optimizer_G.load_state_dict(checkpoint['opt_g'] if 'opt_g' in checkpoint else checkpoint['opt'])
+        optimizer_D.load_state_dict(checkpoint['opt_D'] if 'opt_D' in checkpoint else checkpoint['opt'])
+        optimizer_PE.load_state_dict(checkpoint['opt_pe'] if 'opt_pe' in checkpoint else checkpoint['opt'])
+        optimizer_PROPCESS.load_state_dict(checkpoint['opt_pro'] if 'opt_pro' in checkpoint else checkpoint['opt'])
 
         model_D.load_state_dict(checkpoint['model_D'])
         model_G.load_state_dict(checkpoint['model_G'])
@@ -473,100 +468,84 @@ if __name__ == '__main__':
         return MAES.avg, mae_list
 
 
+
     train_losses = []
     train_maes = []
-    test_maes = []
     val_maes = []
-    epochs = []
-    best_mae = 100
-    best_mae_test =100
     g_losses = []
     d_losses = []
     epochs = []
+    best_val_mae = float("inf")
+    if len(val_dataset) == 0:
+        raise ValueError("Validation dataset is empty.")
+    is_main = not use_DDP or dist.get_rank() == 0
+
+    if resume_log not in (None, "None", ""):
+        print("Starting a new validation log. Loaded model weights are unchanged.")
+
+    def validate():
+        val_mae, val_maess = test(val_loader)
+        if use_DDP:
+            totals = torch.tensor([sum(val_maess), len(val_maess)],
+                                  dtype=torch.float64, device=device)
+            dist.all_reduce(totals)
+            val_mae = (totals[0] / totals[1]).item()
+        return val_mae
 
     for epoch in range(start_epoch, start_epoch + total_epochs):
         if use_sche:
             scheduler_d.step()
             scheduler_g.step()
         print('\nEpoch: %d' % epoch)
+        print('---------------------------', optimizer_G.param_groups[0]['lr'])
 
         train_loss, train_mae, train_maess, g_loss, d_loss = train(train_loader)
-        test_mae, test_maess = test(test_loader)
-        val_mae, _ = test(val_loader)
+        val_mae = validate()
+        if not np.isfinite(val_mae):
+            raise ValueError("Validation MAE is not finite.")
 
         train_losses.append(train_loss)
         g_losses.append(g_loss)
         d_losses.append(d_loss)
         train_maes.append(train_mae)
-
-        # val_losses.append(val_loss)
         val_maes.append(val_mae)
-        cur_lr_g = optimizer_G.param_groups[0]['lr']
-        cur_lr_d = optimizer_D.param_groups[0]['lr']
-        lr_ges = [float(cur_lr_g)] * len(train_maes)
-        lr_des = [float(cur_lr_d)] * len(train_maes)
-        epoches = [epoch] * len(train_maes)
-
         epochs.append(epoch)
-        test_maes.append(test_mae)
 
-        if test_mae < best_mae_test:
-            print('best_test')
-            best_mae_test = test_mae
-            torch.save({'epoch': epoch,
-                        'model_G': model_G.state_dict(),
-                        'model_D': model_D.state_dict(),
-                        'model_PE': model_PE.state_dict(),
-                        "model_propcess": model_propcess.state_dict(),
-                        'opt_g': optimizer_G.state_dict(),
-                        'opt_D': optimizer_D.state_dict(),
-                        'opt_pro': optimizer_PROPCESS.state_dict(),
-                        'opt_pe': optimizer_PE.state_dict(),
-                        # 'sche_g': scheduler_g.state_dict(),
-                        # 'sche_D': scheduler_d.state_dict(),
-                        }, os.path.join(models_save_path, "best.pt"))
-            if save_test_result:
-                epoches = [epoch] * len(train_maes)
-                combine_matrix = np.array([epoches, train_maes, test_maes]).transpose()
-                np.savetxt(os.path.join(test_result_path, f'test_mae.csv'),
-                           combine_matrix, fmt='%f', delimiter=',')
+        if is_main:
+            checkpoint = {
+                'epoch': epoch,
+                'model_G': model_G.state_dict(),
+                'model_D': model_D.state_dict(),
+                'model_PE': model_PE.state_dict(),
+                'model_propcess': model_propcess.state_dict(),
+                'opt_g': optimizer_G.state_dict(),
+                'opt_D': optimizer_D.state_dict(),
+                'opt_pro': optimizer_PROPCESS.state_dict(),
+                'opt_pe': optimizer_PE.state_dict(),
+            }
+            if val_mae < best_val_mae:
+                print('best_val')
+                best_val_mae = val_mae
+                torch.save(checkpoint, os.path.join(models_save_path, "best.pt"))
 
-        if save_result:
-            plot_epochs(os.path.join(test_result_path, f'loss.svg'),
-                        [train_losses, g_losses, d_losses],
-                        epochs, xlabel='epoch', ylabel='loss', legends=['train_losses', 'g_losses', 'd_losses'],
-                        max=False)
-            plot_epochs(os.path.join(test_result_path, f'MAE.svg'),
-                        [train_maes, test_maes, val_maes],
-                        epochs, xlabel='epoch', ylabel='maes', legends=['train_maes', 'test_maes', 'val_maes'])
+                if save_test_result:
+                    combine_matrix = np.array([epochs, train_maes, val_maes]).transpose()
+                    np.savetxt(os.path.join(test_result_path, 'val_mae.csv'),
+                               combine_matrix, fmt='%f', delimiter=',')
 
-            pd.DataFrame([[epoch, train_mae, test_mae, val_mae]]).to_csv(
-                os.path.join(test_result_path, f'log.csv'), mode='a', index=False,
-                header=False)
-            if use_DDP:
-                if dist.get_rank() == 0:
-                    torch.save({'epoch': epoch,
-                                'model_G': model_G.state_dict(),
-                                'model_D': model_D.state_dict(),
-                                'model_PE': model_PE.state_dict(),
-                                "model_propcess": model_propcess.state_dict(),
-                                'opt_g': optimizer_G.state_dict(),
-                                'opt_D': optimizer_D.state_dict(),
-                                'opt_pro': optimizer_PROPCESS.state_dict(),
-                                'opt_pe': optimizer_PE.state_dict(),
-                                # 'sche_g': scheduler_g.state_dict(),
-                                # 'sche_D': scheduler_d.state_dict(),
-                                }, os.path.join(models_save_path, "%d_%.4f.pt" % (epoch, test_mae)))
-            else:
-                torch.save({'epoch': epoch,
-                            'model_G': model_G.state_dict(),
-                            'model_D': model_D.state_dict(),
-                            'model_PE': model_PE.state_dict(),
-                            "model_propcess": model_propcess.state_dict(),
-                            'opt_g': optimizer_G.state_dict(),
-                            'opt_D': optimizer_D.state_dict(),
-                            'opt_pro': optimizer_PROPCESS.state_dict(),
-                            'opt_pe': optimizer_PE.state_dict(),
-                            # 'sche_g': scheduler_g.state_dict(),
-                            # 'sche_D': scheduler_d.state_dict(),
-                            }, os.path.join(models_save_path, "%d_%.4f.pt" % (epoch, test_mae)))
+            if save_result:
+                plot_epochs(os.path.join(test_result_path, 'loss.svg'),
+                            [train_losses, g_losses, d_losses],
+                            epochs, xlabel='epoch', ylabel='loss',
+                            legends=['train_losses', 'g_losses', 'd_losses'],
+                            max=False)
+                plot_epochs(os.path.join(test_result_path, 'MAE.svg'),
+                            [train_maes, val_maes],
+                            epochs, xlabel='epoch', ylabel='maes',
+                            legends=['train_maes', 'val_maes'])
+
+                log_path = os.path.join(test_result_path, 'val_log.csv')
+                pd.DataFrame([[epoch, train_mae, val_mae]],
+                             columns=['epoch', 'train_mae', 'val_mae']).to_csv(
+                    log_path, mode='a', index=False, header=not os.path.exists(log_path))
+                torch.save(checkpoint, os.path.join(models_save_path, "%d_%.4f.pt" % (epoch, val_mae)))
