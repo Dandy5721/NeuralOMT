@@ -13,9 +13,9 @@ model_DDP : True
 use_DDP : False
 data_path : "/First02/drr/ss/remove"
 #save_path : "/home/yq/RA/brain_surface_proj/HCP-YA-surface-data"
-#output_dir : "/home/yq/RA/RA/code/data/output"
-#test_result_name : "test"
-model_propcess_dir : extract_feature_dis
+output_dir : "output_test_0"
+test_result_name : "test"
+model_propcess_dir : extract_feature
 model_propcess : SurfNN
 model_PE_dir : DNN
 model_PE : DNN

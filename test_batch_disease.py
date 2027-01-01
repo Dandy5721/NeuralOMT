@@ -8,13 +8,12 @@ import warnings
 import argparse
 from datasets.surface_dataset_ANDI_tau import My_dHCP_Data_tau
 import yaml
-from .utils import *
+from utils import *
 import importlib
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--dataset', type=str, default='Tau')
 parser.add_argument('--noise_level', type=int, default=0)
-args = parser.parse_args()
 
 warnings.filterwarnings("ignore")
 
@@ -44,29 +43,30 @@ warnings.filterwarnings("ignore")
 
 if __name__ == '__main__':
     log_columns = ['epoch', 'train_loss', 'train_acc', 'test_loss', 'test_acc', 'val_loss', 'val_acc']
-    input_dir = args.input_dir
-    val_dir = args.val_dir
-    test_dir = args.test_dir
+    # input_dir = args.input_dir
+    # val_dir = args.val_dir
+    # test_dir = args.test_dir
     batch_size = args.batch_size
     num_workers = args.num_workers
     in_features = args.in_features
     feature_size = args.feature_size
-    milestones = args.milestones
+    # milestones = args.milestones
     resume = args.resume
     use_cuda = args.use_cuda
     use_DDP = args.use_DDP
+    model_DDP = args.model_DDP
     size = args.submatrix_length
-    resume_log = args.resume_log
-    total_epochs = args.total_epochs
+    # resume_log = args.resume_log
+    # total_epochs = args.total_epochs
     disease_list = args.disease_list
     data_path = args.data_path
-    save_path = args.save_path
+    # save_path = args.save_path
 
     # ---------------------------------------------------------
-    lr_pe = args.lr_pe  # 0.0002
-    lr_pro = args.lr_pro  # 0.0001
-    lr_g = args.lr_g  # 0.003
-    lr_d = args.lr_d  # 0.003
+    # lr_pe = args.lr_pe  # 0.0002
+    # lr_pro = args.lr_pro  # 0.0001
+    # lr_g = args.lr_g  # 0.003
+    # lr_d = args.lr_d  # 0.003
     # ---------------------------------------------------------
 
     make_dir(args.output_dir)
@@ -84,29 +84,29 @@ if __name__ == '__main__':
     # -------------------------------------------------------------------------------
 
     model_G_params = args.model_G_params
-    model_module_G = importlib.import_module(f'model.{config["model_G_dir"]}')
+    model_module_G = importlib.import_module(f'models.{config["model_G_dir"]}')
     model_G = getattr(model_module_G, args.model_G)
     model_G = model_G(**model_G_params)
 
     model_D_params = args.model_D_params
-    model_module_D = importlib.import_module(f'model.{config["model_D_dir"]}')
+    model_module_D = importlib.import_module(f'models.{config["model_D_dir"]}')
     model_D = getattr(model_module_D, args.model_D)
     model_D = model_D(**model_D_params)
     # -------------------------------------------------------------------------------
     # model_propcess_params = args.model_propcess_params
-    model_propcess_module = importlib.import_module(f'model.{config["model_propcess_dir"]}')
+    model_propcess_module = importlib.import_module(f'models.{config["model_propcess_dir"]}')
     SurfNN = getattr(model_propcess_module, args.model_propcess)
     model_propcess = SurfNN()
 
     model_PE_params = args.model_PE_params
-    model_PE_module = importlib.import_module(f'model.{config["model_PE_dir"]}')
+    model_PE_module = importlib.import_module(f'models.{config["model_PE_dir"]}')
     DNN = getattr(model_PE_module, args.model_PE)
     model_PE = DNN(**model_PE_params)
 
     if resume:
         checkpoint = torch.load(resume, map_location=device)
         # print('resume: ', resume)
-        if use_DDP:
+        if model_DDP:
             new_model_d_sd = rebuild_model_state_dict(checkpoint['model_D'])
             new_model_g_sd = rebuild_model_state_dict(checkpoint['model_G'])
             new_model_pe_sd = rebuild_model_state_dict(checkpoint['model_PE'])
@@ -198,7 +198,7 @@ if __name__ == '__main__':
 
             MAE = mean_absolute_error(torch.tensor(fake).squeeze(0).cpu().numpy(),
                                       inputs_next.squeeze(0).cpu().numpy())
-            MAES.update(MAE.item(), 1)
+            MAES.update(float(MAE), 1)
             mae_list.append(MAE)
 
             if MAE is None:
