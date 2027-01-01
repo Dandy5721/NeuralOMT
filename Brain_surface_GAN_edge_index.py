@@ -13,10 +13,10 @@ from utils import AverageMeter, plot_epochs
 from torch.optim.lr_scheduler import MultiStepLR
 import warnings
 import argparse
-from .models.extract_feature import SurfNN
-from my_dataset import My_dHCP_Data
+from models.extract_feature import SurfNN
+from datasets.surface_dataset_ANDI import My_dHCP_Data
 import yaml
-from .utils import *
+from utils import *
 import importlib
 import torch.distributed as dist
 import shutil
@@ -356,7 +356,7 @@ if __name__ == '__main__':
             inputs_start0, adj_matrix0, distance0, all_and_num_matrix0 = model_propcess(inputs_start, adj, v0)
             U0 = model_PE(inputs_start0)
             output_fake = model_G(U0.squeeze(0), adj_matrix0)
-            fake_1, adj_fake1, distance_fake = model_propcess(output_fake.squeeze(0), adj1, v1)
+            fake_1, adj_fake1, distance_fake, all_and_num_matrix_fake1 = model_propcess(output_fake.squeeze(0), adj1, v1)
             U0_g = model_PE(fake_1)
 
             U0_g_expanded = U0_g.squeeze(0).expand(in_features1, -1)
@@ -388,7 +388,7 @@ if __name__ == '__main__':
             g_losses.update(G_loss.item(), samples['v0'].size(0))
             d_losses.update(D_loss.item(), samples['v0'].size(0))
             # mae_losses.update(MAE_loss.item(), inputs.size(0))
-            MAES.update(MAE.item(), 1)
+            MAES.update(float(MAE), 1)
             mae_list.append(MAE)
 
             if G_loss is None:
@@ -452,7 +452,7 @@ if __name__ == '__main__':
 
             MAE = mean_absolute_error(torch.tensor(fake).squeeze(0).cpu().numpy(),
                                       inputs_next.squeeze(0).cpu().numpy())
-            MAES.update(MAE.item(), 1)
+            MAES.update(float(MAE), 1)
             mae_list.append(MAE)
 
             if MAE is None:
