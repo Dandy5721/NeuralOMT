@@ -17,7 +17,7 @@ gamma : 0.1
 use_DDP : True
 cuda_device : 0
 input_dir : "/First02/drr/tau_163842_new"
-val_dir : "/First02/drr/tau_163842_new_test"
+val_dir : "/First02/drr/tau_163842_new_val"
 test_dir : "/First02/drr/tau_163842_new_test"
 output_dir : "/First02/drr/ss/train_results_newmodel/output_tau163842_wd_loss_no_dis_newmodel_0.001_0.006_0.0002_0.0001_1"
 test_result_name : "test_result_file"
